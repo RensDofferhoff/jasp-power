@@ -415,25 +415,22 @@ Form
 
 		Group
 		{
-			title: qsTr("Export synthetic dataset")
-			FileSelector
-			{
-				id:						    savePath
-				name:					    "savePath"
-				label:				    qsTr("Save as")
-				placeholderText:	qsTr("e.g., location/power.csv")
-				filter:					  "*.csv"
-				save:					    true
-				fieldWidth:				180 * preferencesModel.uiScale
-			}
-
+			title: qsTr("Generate synthetic dataset")
 			CheckBox
 			{
 				id:						saveDataset
 				name:					"saveDataset"
-				text:					qsTr("Save generated dataset")
-				enabled:			savePath.value != ""
-				Layout.leftMargin:  10 * preferencesModel.uiScale
+				text:					qsTr("Generate synthetic dataset")
+			}
+
+			TextField
+			{
+				id:						savePath
+				name:					"savePath"
+				label:					qsTr("Dataset title")
+				placeholderText:		qsTr("Synthetic Power Dataset")
+				enabled:				saveDataset.checked
+				fieldWidth:				180 * preferencesModel.uiScale
 			}
 		}
 		SetSeed{}

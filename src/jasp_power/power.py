@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import csv
 import math
-from pathlib import Path
 from typing import Any, Literal
 
 import altair as alt
@@ -1578,24 +1576,40 @@ def _build_power_es_table(
     return title, cols, rows
 
 
-def _export_synthetic_dataset(
+def _resolve_synthetic_title(raw_title: str, test: str) -> str:
+    """Resolve a clean live-workspace dataset tab title (stripping any legacy file path/ext)."""
+    cleaned = raw_title.strip()
+    if cleaned:
+        # Handle legacy `.jasp` files that stored a CSV path (e.g. `foo/power.csv`).
+        cleaned = cleaned.replace("\\", "/").rsplit("/", 1)[-1]
+        for ext in (".csv", ".txt", ".tsv"):
+            if cleaned.lower().endswith(ext):
+                cleaned = cleaned[: -len(ext)]
+                break
+        cleaned = cleaned.strip()
+    if cleaned:
+        return cleaned
+    short_labels = {
+        "independentSamplesTTest": "Independent Samples T-Test",
+        "pairedSamplesTTest": "Paired Samples T-Test",
+        "oneSampleTTest": "One-Sample T-Test",
+        "oneSampleZTest": "One-Sample Z-Test",
+        "oneSampleProportion": "One-Sample Proportion",
+        "twoSamplesProportion": "Two-Sample Proportion",
+        "oneSampleVarianceRatio": "One-Sample Variance",
+        "twoSamplesVarianceRatio": "Two-Sample Variance",
+        "oneSamplePoisson": "One-Sample Poisson",
+        "twoSamplesPoisson": "Two-Sample Poisson",
+    }
+    return f"Synthetic Power ({short_labels.get(test, test)})"
+
+
+def _emit_synthetic_dataset(
     opts: PowerOptions,
     core: dict[str, Any],
     report: jasp.Report,
 ) -> None:
-    path_str = opts.savePath.strip()
-    if not path_str:
-        return
-    p = Path(path_str)
-    if p.suffix.lower() not in (".csv", ".txt"):
-        report.callout(
-            "synthetic_dataset_error",
-            "The generated dataset must be saved as a .csv or .txt file.",
-            level="error",
-            title="Synthetic Dataset Export",
-        )
-        return
-
+    ds_title = _resolve_synthetic_title(opts.savePath, opts.test)
     rng = np.random.default_rng(opts.seed if opts.setSeed else None)
     n1 = int(core["n1"])
     n2 = int(core["n2"])
@@ -1611,26 +1625,36 @@ def _export_synthetic_dataset(
             z = z * (sd / std)
         return z + mean
 
-    rows_csv: list[list[Any]] = []
-    headers: list[str] = []
+    columns_data: dict[str, Any] = {}
+    col_types: dict[str, Any] = {}
+    col_levels: dict[str, list[str]] = {}
+    col_descs: dict[str, str] = {}
     char_cols: list[jasp.TableColumn] = []
     char_row: dict[str, Any] = {}
 
     if opts.test == "independentSamplesTTest":
         sd1 = max(opts.firstGroupSd, 1e-6)
         sd2 = max(opts.secondGroupSd, 1e-6)
-        df = max(n1 + n2 - 2, 1)
-        s_pooled = math.sqrt(((n1 - 1) * sd1 * sd1 + (n2 - 1) * sd2 * sd2) / df)
+        df_t = max(n1 + n2 - 2, 1)
+        s_pooled = math.sqrt(((n1 - 1) * sd1 * sd1 + (n2 - 1) * sd2 * sd2) / df_t)
         mean2 = opts.secondGroupMean
         sign = -1.0 if opts.effectDirectionSyntheticDataset == "less" else 1.0
         mean1 = mean2 + sign * abs(es) * s_pooled
         g1 = _exact_sample(n1, mean1, sd1)
         g2 = _exact_sample(n2, mean2, sd2)
-        headers = ["id", "dependent", "group"]
-        for i, v in enumerate(g1, start=1):
-            rows_csv.append([i, float(v), 1])
-        for i, v in enumerate(g2, start=n1 + 1):
-            rows_csv.append([i, float(v), 2])
+        n_total = n1 + n2
+        columns_data = {
+            "id": np.arange(1, n_total + 1, dtype=np.int64),
+            "dependent": np.concatenate([g1, g2]),
+            "group": ["1"] * n1 + ["2"] * n2,
+        }
+        col_types = {"id": "nominal", "dependent": "scale", "group": "nominal"}
+        col_levels = {"group": ["1", "2"]}
+        col_descs = {
+            "id": "Observation identifier",
+            "dependent": "Simulated dependent variable",
+            "group": "Group indicator (1 vs 2)",
+        }
         char_cols = [
             jasp.TableColumn(key="n1", label="N₁", type="int"),
             jasp.TableColumn(key="n2", label="N₂", type="int"),
@@ -1648,9 +1672,17 @@ def _export_synthetic_dataset(
         x1 = _exact_sample(n1, mean1, sd_diff)
         diff = _exact_sample(n1, sign * abs(es) * sd_diff, sd_diff)
         x2 = x1 - diff
-        headers = ["id", "measure1", "measure2"]
-        for i in range(n1):
-            rows_csv.append([i + 1, float(x1[i]), float(x2[i])])
+        columns_data = {
+            "id": np.arange(1, n1 + 1, dtype=np.int64),
+            "measure1": x1,
+            "measure2": x2,
+        }
+        col_types = {"id": "nominal", "measure1": "scale", "measure2": "scale"}
+        col_descs = {
+            "id": "Observation identifier",
+            "measure1": "Simulated first paired measurement",
+            "measure2": "Simulated second paired measurement",
+        }
         char_cols = [
             jasp.TableColumn(key="n", label="N", type="int"),
             jasp.TableColumn(key="mean1", label="x̄₁", type="number"),
@@ -1663,9 +1695,12 @@ def _export_synthetic_dataset(
         sign = -1.0 if opts.effectDirectionSyntheticDataset == "less" else 1.0
         mean1 = opts.testValue + sign * abs(es) * sd_use
         x1 = _exact_sample(n1, mean1, sd_use)
-        headers = ["id", "dependent"]
-        for i, v in enumerate(x1, start=1):
-            rows_csv.append([i, float(v)])
+        columns_data = {
+            "id": np.arange(1, n1 + 1, dtype=np.int64),
+            "dependent": x1,
+        }
+        col_types = {"id": "nominal", "dependent": "scale"}
+        col_descs = {"id": "Observation identifier", "dependent": "Simulated dependent variable"}
         char_cols = [
             jasp.TableColumn(key="n", label="N", type="int"),
             jasp.TableColumn(key="mean", label="x̄", type="number"),
@@ -1675,9 +1710,12 @@ def _export_synthetic_dataset(
     elif opts.test == "oneSampleProportion":
         k_succ = int(round(es * n1))
         vals = [1] * k_succ + [0] * (n1 - k_succ)
-        headers = ["id", "outcome"]
-        for i, v in enumerate(vals, start=1):
-            rows_csv.append([i, v])
+        columns_data = {
+            "id": np.arange(1, n1 + 1, dtype=np.int64),
+            "outcome": np.asarray(vals, dtype=np.int64),
+        }
+        col_types = {"id": "nominal", "outcome": "nominal"}
+        col_descs = {"id": "Observation identifier", "outcome": "Binary outcome (1 = success, 0 = failure)"}
         char_cols = [
             jasp.TableColumn(key="n", label="N", type="int"),
             jasp.TableColumn(key="p", label="p̂", type="number"),
@@ -1686,14 +1724,20 @@ def _export_synthetic_dataset(
     elif opts.test == "twoSamplesProportion":
         k1 = int(round(es * n1))
         k2 = int(round(core["p0"] * n2))
-        headers = ["id", "outcome", "group"]
-        idx = 1
-        for v in [1] * k1 + [0] * (n1 - k1):
-            rows_csv.append([idx, v, 1])
-            idx += 1
-        for v in [1] * k2 + [0] * (n2 - k2):
-            rows_csv.append([idx, v, 2])
-            idx += 1
+        n_total = n1 + n2
+        outcomes = [1] * k1 + [0] * (n1 - k1) + [1] * k2 + [0] * (n2 - k2)
+        columns_data = {
+            "id": np.arange(1, n_total + 1, dtype=np.int64),
+            "outcome": np.asarray(outcomes, dtype=np.int64),
+            "group": ["1"] * n1 + ["2"] * n2,
+        }
+        col_types = {"id": "nominal", "outcome": "nominal", "group": "nominal"}
+        col_levels = {"group": ["1", "2"]}
+        col_descs = {
+            "id": "Observation identifier",
+            "outcome": "Binary outcome (1 = success, 0 = failure)",
+            "group": "Group indicator (1 vs 2)",
+        }
         char_cols = [
             jasp.TableColumn(key="n1", label="N₁", type="int"),
             jasp.TableColumn(key="n2", label="N₂", type="int"),
@@ -1707,11 +1751,19 @@ def _export_synthetic_dataset(
         g1 = _exact_sample(n1, opts.firstGroupMean, sd1)
         if opts.test == "twoSamplesVarianceRatio":
             g2 = _exact_sample(n2, opts.secondGroupMean, sd2)
-            headers = ["id", "dependent", "group"]
-            for i, v in enumerate(g1, start=1):
-                rows_csv.append([i, float(v), 1])
-            for i, v in enumerate(g2, start=n1 + 1):
-                rows_csv.append([i, float(v), 2])
+            n_total = n1 + n2
+            columns_data = {
+                "id": np.arange(1, n_total + 1, dtype=np.int64),
+                "dependent": np.concatenate([g1, g2]),
+                "group": ["1"] * n1 + ["2"] * n2,
+            }
+            col_types = {"id": "nominal", "dependent": "scale", "group": "nominal"}
+            col_levels = {"group": ["1", "2"]}
+            col_descs = {
+                "id": "Observation identifier",
+                "dependent": "Simulated dependent variable",
+                "group": "Group indicator (1 vs 2)",
+            }
             char_cols = [
                 jasp.TableColumn(key="n1", label="N₁", type="int"),
                 jasp.TableColumn(key="n2", label="N₂", type="int"),
@@ -1720,36 +1772,42 @@ def _export_synthetic_dataset(
             ]
             char_row = {"n1": n1, "n2": n2, "s1": sd1, "s2": sd2}
         else:
-            headers = ["id", "dependent"]
-            for i, v in enumerate(g1, start=1):
-                rows_csv.append([i, float(v)])
+            columns_data = {
+                "id": np.arange(1, n1 + 1, dtype=np.int64),
+                "dependent": g1,
+            }
+            col_types = {"id": "nominal", "dependent": "scale"}
+            col_descs = {"id": "Observation identifier", "dependent": "Simulated dependent variable"}
             char_cols = [
                 jasp.TableColumn(key="n", label="N", type="int"),
                 jasp.TableColumn(key="s", label="s", type="number"),
             ]
             char_row = {"n": n1, "s": sd1}
 
-    try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        with p.open("w", newline="", encoding="utf-8") as fh:
-            writer = csv.writer(fh)
-            writer.writerow(headers)
-            writer.writerows(rows_csv)
-    except OSError as exc:
-        report.callout(
-            "synthetic_dataset_error",
-            f"The generated dataset could not be saved: {exc}",
-            level="error",
-            title="Synthetic Dataset Export",
-        )
-        return
+    df = pl.DataFrame(columns_data)
+    seed_note = f", seed={opts.seed}" if opts.setSeed else ""
+    report.output_dataset(
+        "synthetic_dataset",
+        title=ds_title,
+        data=df,
+        description=(
+            f"Synthetic dataset for {_test_prose_name(opts.test)} "
+            f"(N={df.height}, effect={_effect_to_plot_scalar(opts.test, es, core['p0']):.3g}, "
+            f"power={actual_power:.3f}{seed_note})."
+        ),
+        column_types=col_types,
+        levels=col_levels or None,
+        column_descriptions=col_descs,
+    )
 
     report.table(
         "synthetic_characteristics",
         title="Synthetic Dataset Characteristics",
         columns=char_cols,
         rows=[char_row],
-        footnotes=make_footnotes([f"The synthetic dataset is saved as {path_str}."]),
+        footnotes=make_footnotes(
+            [f"Generated live workspace dataset '{ds_title}' ({df.height} rows)."]
+        ),
     )
     report.table(
         "synthetic_posthoc_power",
@@ -2008,7 +2066,7 @@ def run_power(opts: PowerOptions) -> jasp.Report:
                     ),
                 )
 
-    if opts.saveDataset and opts.savePath.strip():
-        _export_synthetic_dataset(opts, core, report)
+    if opts.saveDataset:
+        _emit_synthetic_dataset(opts, core, report)
 
     return report

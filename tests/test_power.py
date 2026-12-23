@@ -227,13 +227,42 @@ def test_power_calculation_power_and_directions_and_poisson(tmp_path: Path) -> N
     _assert_doc_clean(out_pois.document)
     assert _find_node(out_pois.document, "powertab").rows[0]["n"] > 2
 
-    # Synthetic dataset CSV export
-    csv_path = tmp_path / "synth_ttest.csv"
-    out_syn = jasp.run_analysis(
+    # Synthetic dataset creation via NEO report.output_dataset (no disk CSV writes)
+    out_syn = jasp.testing.run(
         run_power,
         None,
         {
             "test": "independentSamplesTTest",
+            "calculation": "sampleSize",
+            "effectSize": 0.8,
+            "power": 0.8,
+            "saveDataset": True,
+            "savePath": "",
+            "setSeed": True,
+            "seed": 42,
+            "powerContour": False,
+            "powerByEffectSize": False,
+            "text": False,
+        },
+    )
+    _assert_doc_clean(out_syn.document)
+    assert _has_node(out_syn.document, "synthetic_characteristics")
+    assert _has_node(out_syn.document, "synthetic_posthoc_power")
+    syn_df = out_syn.output_dataset("synthetic_dataset")
+    assert syn_df.height == 52  # 26 per group for d=0.8, power=0.8
+    assert syn_df.columns == ["id", "dependent", "group"]
+    card = out_syn.node("output_dataset/synthetic_dataset")
+    assert isinstance(card, jasp.DatasetOutputNode)
+    assert card.rows == 52 and card.cols == 3
+    assert out_syn.data_outputs["datasets"][0]["title"] == "Synthetic Power (Independent Samples T-Test)"
+
+    # Legacy `.csv` path in savePath is stripped to a clean dataset tab title without touching disk
+    csv_path = tmp_path / "synth_ttest.csv"
+    out_syn_named = jasp.testing.run(
+        run_power,
+        None,
+        {
+            "test": "pairedSamplesTTest",
             "calculation": "sampleSize",
             "effectSize": 0.8,
             "power": 0.8,
@@ -246,10 +275,11 @@ def test_power_calculation_power_and_directions_and_poisson(tmp_path: Path) -> N
             "text": False,
         },
     )
-    _assert_doc_clean(out_syn.document)
-    assert csv_path.exists()
-    assert _has_node(out_syn.document, "synthetic_characteristics")
-    assert _has_node(out_syn.document, "synthetic_posthoc_power")
+    _assert_doc_clean(out_syn_named.document)
+    assert not csv_path.exists()
+    syn_df2 = out_syn_named.output_dataset("synthetic_dataset")
+    assert syn_df2.columns == ["id", "measure1", "measure2"]
+    assert out_syn_named.data_outputs["datasets"][0]["title"] == "synth_ttest"
 
     # Validation callouts
     out_err = jasp.run_analysis(run_power, None, {"test": "oneSampleTTest", "effectSize": 0.0})
