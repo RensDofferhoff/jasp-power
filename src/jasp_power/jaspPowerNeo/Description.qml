@@ -1,0 +1,49 @@
+import QtQuick
+import JASP.Module
+
+Description
+{
+	name			: "jaspPowerNeo"
+	title			: qsTr("Power (NEO)")
+	icon			: "power.svg"
+	description		: qsTr("This module allows you to conduct classical and Bayesian power analyses.")
+	requiresData	: false
+	hasWrappers		: true
+	preloadData		: false
+
+	GroupTitle
+	{
+		title		: qsTr("Classical")
+		icon		: "power.svg"
+	}
+
+	Analysis
+	{
+		title		: qsTr("Power")
+		func		: "Power"
+	}
+
+	Analysis
+	{
+		title		: qsTr("Group Sequential Design")
+		func		: "GroupSequentialDesign"
+	}
+
+	GroupTitle
+	{
+		title		: qsTr("Bayesian")
+		icon		: "powerBayes.svg"
+	}
+
+	Analysis
+	{
+		title		: qsTr("Bayes Factor Design")
+		func		: "BayesFactorDesign"
+	}
+
+	Analysis
+	{
+		title		: qsTr("Bayes Factor Sequential Design")
+		func		: "BayesFactorSequentialDesign"
+	}
+}

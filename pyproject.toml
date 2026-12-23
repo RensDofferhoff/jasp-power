@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jasp-power"
+version = "0.1.0"
+description = "Classical Power Analysis, Group Sequential Design, Bayes Factor Design, and Bayes Factor Sequential Design powered by NEO Python SDK, jasp-bayes, jasp-graphs, jasp-stats, and jaspbayes-rs."
+requires-python = ">=3.12"
+dependencies = [
+    "altair>=5.4",
+    "jasp-bayes",
+    "jasp-graphs",
+    "jasp-sdk",
+    "jasp-stats",
+    "numpy>=2.0",
+    "polars>=1.15",
+    "scipy>=1.14",
+]
+
+[project.entry-points."jasp.modules"]
+jasp_power = "jasp_power:MODULE"
+
+[project.urls]
+Repository = "https://github.com/RensDofferhoff/jasp-power"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jasp_power"]
