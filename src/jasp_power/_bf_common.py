@@ -162,7 +162,7 @@ class BaseBayesFactorOptions(jasp.OptionsModel):
     observedSampleSizeGroup2: int = 0
     observedInputType: ObservedSummaryInputType = "tAndN"
     observedVariable: str = ""
-    observedVariablePairs: list[tuple[str, str]] = []
+    observedVariablePairs: list[tuple[str, str]] = jasp.Vars(min_numeric_levels=2)
     observedDependentVariable: str = ""
     observedGroupingVariable: str = ""
     observedProportionVariable: str = ""
